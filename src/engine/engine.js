@@ -121,6 +121,7 @@ const S = {
   thumbs: {}, fullPh: {}, bcur: null, bshot: null, bbusy: false, lb: null,
   bq: [], bqRunning: 0, aiOk: null, bqMode: "glass", splits: [],
   no: {cust:"", q:"", price:"", date:""}, noOpen: false,
+  res: {}, resDate: TODAY, resX: false, resQ: "", resQty: {}, resBill: "",  // office: enter results from the paper list
   custEdits: {route:[]}, cf: null,
   month: shiftDate(TODAY.slice(0,7)+"-01", -1).slice(0,7),
   bills: {next:2779, map:{}}, invView: null, invPick: null, invCut: "", stView: null, editNo: false,
@@ -1471,14 +1472,14 @@ function addPanel(){
 function viewAdmin(){
   const day = S.days[S.adminDate];
   const needBill = dayKeys().flatMap(d=>lines(d).filter(l=>l.status==="delivered"&&!l.bill).map(l=>({d,l}))).length;
-  const tabs = [["wa","WA orders"],["today","Tabulate"],["master","Master grid"],["deliveries","Deliveries"],
+  const tabs = [["wa","WA orders"],["today","Tabulate"],["results","Enter results"],["master","Master grid"],["deliveries","Deliveries"],
                 ["stock","Inventory"],["invoices","Invoices"],["unpaid","Unpaid"],["bills","Bills &amp; photos"],
                 ["stats","Statistics"],["restaurants","Restaurants"],["activity","Activity"]];
   return `<div class="admin">
     <nav class="rail">
       ${tabs.map(([k,n])=>`<button data-act="tab" data-k="${k}" aria-selected="${S.tab===k}">${n}${k==="bills"&&needBill?`<span class="n">${needBill}</span>`:""}${k==="unpaid"&&oddUnpaid().length?`<span class="n">${oddUnpaid().length}</span>`:""}${k==="wa"&&waNew()?`<span class="n">${waNew()}</span>`:""}</button>`).join("")}
     </nav>
-    <div class="pane">${({today:paneToday,master:paneMaster,deliveries:paneDeliveries,restaurants:paneRestaurants,
+    <div class="pane">${({today:paneToday,results:paneResults,master:paneMaster,deliveries:paneDeliveries,restaurants:paneRestaurants,
       wa:paneWA,stock:paneStock,invoices:paneInvoices,unpaid:paneUnpaid,bills:paneBills,stats:paneStats,activity:paneActivity})[S.tab]()}</div>
   </div>`;
 }
@@ -1550,7 +1551,7 @@ function paneToday(){
           <td class="ta-r num muted">${money(l.price)}</td>
           <td class="ta-r num">${money(amt(l))}</td>
           <td>${l.status==="pending"?'<span class="chip c-mute">—</span>':`<span class="chip ${PAYCLS[l.payStatus]||"c-mute"}">${PAYNAME[l.payStatus]||"—"}</span>`}</td>
-          <td>${l.status==="delivered"?'<span class="chip c-ok">Delivered</span>':l.status==="skipped"?'<span class="chip c-warn">Skipped</span>':'<span class="chip c-mute">Pending</span>'}</td>
+          <td>${l.status==="delivered"?'<span class="chip c-ok">Delivered</span>':l.status==="skipped"?'<span class="chip c-warn">Skipped</span>':'<span class="chip c-mute">Pending</span>'}${l.src==="paper"?' <span class="chip c-mute tny" title="Keyed in by the office from the paper list">paper</span>':""}</td>
           <td>${sent?"":`<button class="btn small" style="padding:3px 8px" data-act="rmline" data-id="${l.id}">Remove</button>`}</td>
         </tr>`).join("") || '<tr><td colspan="9" class="empty">Nothing tabulated for this date yet.</td></tr>'}</tbody>
       </table></div>
@@ -1590,6 +1591,138 @@ function paneToday(){
 
     </div>
   </div>`;
+}
+
+/* ===================== office: enter results from the driver's paper list ===================== */
+function resDraft(date, l){
+  const d = (S.res[date] = S.res[date] || {});
+  if(!d[l.id]){
+    const c = CM[l.cust] || ALLCM[l.cust] || {};
+    d[l.id] = {status:l.status, qtyDel:String(l.qtyDel ?? l.qty),
+      payStatus: l.status==="pending" ? (DRVDEF[l.pay||c.pay] || "cash") : l.payStatus,
+      bill: l.bill || "", note: l.note || ""};
+  }
+  return d[l.id];
+}
+function resChanged(date){
+  const d = S.res[date] || {};
+  return lines(date).filter(l=>{ const r=d[l.id]; if(!r) return false;
+    return r.status!==l.status || (r.status!=="pending" && +r.qtyDel!==+(l.qtyDel??l.qty))
+      || (r.status==="delivered" && r.payStatus!==l.payStatus) || (r.bill||"")!==(l.bill||"") || (r.note||"")!==(l.note||""); });
+}
+function resPayOpts(l, cur){
+  const pay = l.pay || (CM[l.cust]||{}).pay;
+  const o = [["cash","Cash"],["unpaid","Not paid"],["paynow","Bank (paid)"]];
+  if(pay==="M") o.unshift(["account","Mth invoice"]);
+  if(pay==="DC") o.push(["delayed","Delayed cash"]);
+  if(cur && !o.some(x=>x[0]===cur)) o.push([cur, PAYNAME[cur]||cur]);
+  return o;
+}
+function paneResults(){
+  const date = S.resDate, day = S.days[date];
+  const ls = day ? routeSort(lines(date)) : [];
+  ls.forEach(l=>resDraft(date, l));
+  const d = S.res[date] || {};
+  const n = {delivered:0, skipped:0, pending:0}; ls.forEach(l=>n[d[l.id].status]++);
+  const ch = resChanged(date).length;
+  const processed = day && day.status==="processed";
+  const cash = ls.reduce((t,l)=>{ const r=d[l.id]; if(r.status!=="delivered"||r.payStatus!=="cash") return t;
+    return t + Math.round((+r.qtyDel||0)*(l.price||0)*100)/100; }, 0);
+  const q = S.resQ.trim().toLowerCase();
+  const hits = q ? CUSTOMERS.filter(c=>c.name.toLowerCase().includes(q)||(c.billing||"").toLowerCase().includes(q)).slice(0,6) : [];
+  const sel = (id, f, opts, cur, dis) => `<select data-res="${id}" data-f="${f}"${dis?" disabled":""}>${opts.map(([v,t])=>`<option value="${v}"${v===cur?" selected":""}>${t}</option>`).join("")}</select>`;
+  return `<div class="ph"><h2>Enter results</h2>
+    <div class="row">
+      <input type="date" id="resdate" value="${esc(date)}" style="width:auto">
+      ${day?`<span class="chip ${processed?"c-ok":day.status==="draft"?"c-mute":"c-em"}">${processed?"Processed":day.status==="draft"?"Draft":"With driver"}</span>`:""}
+    </div></div>
+  <p class="small muted" style="margin:-4px 0 12px">Key in the driver&rsquo;s paper list for ${esc(fmtDL(date))}. Payment is pre-filled from each restaurant&rsquo;s usual terms &mdash; only change what&rsquo;s different, then save. Everything you save here is tagged <span class="chip c-mute tny">paper</span> with your name and the time you entered it.${processed?` <b style="color:var(--warn)">This day is already processed &mdash; changes are marked as edited after processing.</b>`:""}</p>
+  ${!ls.length && !S.resX ? `<div class="card"><div class="pad empty">Nothing tabulated for ${esc(fmtDL(date))}. Pick another date, or use <b>+ Extra stop</b> if the driver delivered without a list.</div></div>` : `
+  <div class="card res">
+    <div class="pad row" style="justify-content:space-between;border-bottom:1px solid var(--line);gap:10px;flex-wrap:wrap">
+      <span class="small"><b>${ls.length}</b> stops &middot; <span style="color:var(--ok)">${n.delivered} delivered</span> &middot; <span style="color:var(--bad)">${n.skipped} not delivered</span> &middot; <span class="muted">${n.pending} not entered</span> &middot; cash expected <b class="num">${money(cash)}</b></span>
+      <span class="row" style="gap:6px;flex-wrap:wrap">
+        <button class="btn" data-act="resall"${n.pending?"":" disabled"}>Mark the rest delivered</button>
+        <input type="text" id="resbill" inputmode="numeric" class="num" placeholder="First bill no." value="${esc(S.resBill)}" style="width:110px">
+        <button class="btn" data-act="resfill">Fill bill nos in order</button>
+      </span>
+    </div>
+    <div class="scroll"><table>
+      <thead><tr><th>#</th><th>Restaurant</th><th>Result</th><th class="ta-r">Bags</th><th>Payment</th><th>Bill no.</th><th>Note</th><th></th></tr></thead>
+      <tbody>${ls.map((l,i)=>{ const r=d[l.id], c=CM[l.cust]||ALLCM[l.cust]||{};
+        return `<tr class="${r.status==="delivered"?"res-ok":r.status==="skipped"?"res-skip":""}">
+        <td class="num muted">${i+1}</td>
+        <td><b>${esc(nameOf(l.cust))}</b><div class="tny muted">${esc(l.type)} &middot; planned ${l.qty} &middot; ${esc(PAYFULL[l.pay||c.pay]||"")}</div></td>
+        <td>${sel(l.id,"status",[["pending","—"],["delivered","Delivered"],["skipped","Not delivered"]],r.status)}</td>
+        <td class="ta-r"><input type="text" inputmode="decimal" class="num" data-res="${l.id}" data-f="qtyDel" value="${esc(r.qtyDel)}" style="width:58px;text-align:right"${r.status==="skipped"?" disabled":""}></td>
+        <td>${sel(l.id,"payStatus",resPayOpts(l,r.payStatus),r.payStatus,r.status!=="delivered")}</td>
+        <td><input type="text" inputmode="numeric" class="num" data-res="${l.id}" data-f="bill" value="${esc(r.bill)}" placeholder="—" style="width:84px"></td>
+        <td><input type="text" data-res="${l.id}" data-f="note" value="${esc(r.note)}" placeholder="" style="min-width:120px;width:100%"></td>
+        <td class="tny muted" style="white-space:nowrap">${l.status!=="pending"?`${l.src==="paper"?'<span class="chip c-mute tny">paper</span> ':""}${esc(l.by||"")} ${esc(fmtT(l.at))}`:""}</td>
+      </tr>`; }).join("")}</tbody>
+    </table></div>
+    <div class="pad row" style="justify-content:space-between;border-top:1px solid var(--line);gap:8px;flex-wrap:wrap">
+      <button class="btn" data-act="resx">${S.resX?"&times; Close extra stop":"+ Extra stop"}</button>
+      <span class="row" style="gap:8px">
+        <button class="btn${processed?" pri":""}" data-act="ressave"${ch?"":" disabled"}>Save ${ch?ch+" change"+(ch===1?"":"s"):"results"}</button>
+        ${processed?"":`<button class="btn pri" data-act="resproc"${ls.length?"":" disabled"}>Save &amp; process day</button>`}
+      </span>
+    </div>
+  </div>`}
+  ${S.resX?`<div class="card" style="margin-top:12px;border-left:4px solid var(--ember)">
+    <div class="pad" style="border-bottom:1px solid var(--line)"><div class="lbl" style="color:var(--ember)">Extra stop &mdash; ${esc(fmtDM(date))}</div>
+      <div class="tny muted">A delivery the driver made that wasn&rsquo;t on your list. It&rsquo;s added as delivered; set payment and bill no. in the table, then save.</div></div>
+    <div class="pad filters"><label style="flex:1"><span class="lbl">Restaurant</span>
+      <input type="search" id="resq" placeholder="Search all ${CUSTOMERS.length}…" value="${esc(S.resQ)}" autocomplete="off" style="max-width:420px"></label></div>
+    ${hits.map(c=>`<div class="sugg"><div class="g"><b>${esc(c.name)}</b>
+        <span class="tny muted">${esc(c.addr||"")} &middot; ${esc(c.type)} &middot; ${money(priceFrom(c.id,date))} &middot; ${esc(PAYFULL[c.pay]||"")}</span></div>
+      <input type="text" inputmode="decimal" class="num" data-resqty="${c.id}" value="${esc(S.resQty[c.id]||c.avgQty||1)}" style="width:56px;text-align:right">
+      <button class="btn" data-act="resadd" data-id="${c.id}">Add</button></div>`).join("")}
+    ${q&&!hits.length?'<div class="pad small muted">No match.</div>':""}
+  </div>`:""}`;
+}
+async function resAddExtra(date, cid){
+  const c = CM[cid]; if(!c) return;
+  const day = S.days[date] || {lines:{}};
+  const q = +S.resQty[cid] || c.avgQty || 1;
+  const nl = {cust:cid, date, qty:q, qtyDel:q, type:c.type, price:priceFrom(cid,date), pay:c.pay,
+    seq:Object.keys(day.lines||{}).length+1, status:"pending", payStatus:"unpaid", src:"paper", by:who(), at:new Date().toISOString()};
+  const what = `From paper list — extra stop ${fmtD(date)}: ${c.name} ${q} ${c.type}`;
+  const r = await safe(api("/lines", {method:"POST", body:{line:nl, log:what}}));
+  if(!r) return;
+  applyLine(r.line); applyDay(r.day);
+  (S.res[date] = S.res[date] || {})[r.line.id] = {status:"delivered", qtyDel:String(q), payStatus:DRVDEF[c.pay]||"cash", bill:"", note:"Extra stop"};
+  S.resQ = ""; S.resX = false;
+  localLog(date, what);
+  render(); toast(`${c.name} added — save to keep its result`);
+}
+async function resSave(date, process){
+  const day = S.days[date]; if(!day) return;
+  const d = S.res[date] || {};
+  if(process){
+    const left = lines(date).filter(l=>(d[l.id]||l).status==="pending").length;
+    if(left){ toast(`${left} stop${left===1?" is":"s are"} still not entered`); return; }
+  }
+  const now = new Date().toISOString(), late = day.status==="processed";
+  const ups = resChanged(date).map(l=>{
+    const r = d[l.id], st = r.status;
+    const qd = st==="skipped" ? 0 : (st==="pending" ? (l.qtyDel??l.qty) : (+r.qtyDel||0));
+    const ps = st==="delivered" ? r.payStatus : "unpaid";
+    const tot = Math.round(qd*(l.price||0)*100)/100;
+    return Object.assign({id:l.id, status:st, qtyDel:qd, payStatus:ps, collected:(ps==="cash"||ps==="paynow")?tot:0,
+      bill:normBill(r.bill)||null, note:r.note||null, src:"paper", fresh:false, by:who(), at:now}, late?{late:true}:{});
+  });
+  if(ups.length){
+    const dl = ups.filter(u=>u.status==="delivered").length, sk = ups.filter(u=>u.status==="skipped").length;
+    await bulkLines(ups, `${late?"After processing — ":""}From paper list — ${fmtD(date)}: ${ups.length} stop${ups.length===1?"":"s"} saved (${dl} delivered, ${sk} not delivered)`, date);
+    ups.forEach(u=>{ delete d[u.id]; });
+  }
+  if(process){
+    const cash = cashExpected(date).total;
+    await saveDay(date, Object.assign({status:"processed", processedAt:now}, day.dispatchedAt?{}:{dispatchedAt:now}),
+      `Processed day from paper list — ${lines(date).length} stops, ${money(cash)} cash expected`);
+    toast("Day processed — check the cash on Tabulate");
+  } else toast(ups.length ? "Saved" : "Nothing changed");
 }
 
 function newOrderPanel(date, sent0){
@@ -2837,14 +2970,14 @@ const onClick = async e=>{
     const p = drvPick(line);
     delete S.dpick[line.id];
     S.open=null;
-    saveLine(date, {...line, status:"delivered", payStatus:p, collected:(p==="cash"||p==="paynow")?amt(line):0, by:"Driver", at:new Date().toISOString()},
+    saveLine(date, {...line, status:"delivered", payStatus:p, collected:(p==="cash"||p==="paynow")?amt(line):0, src:null, by:"Driver", at:new Date().toISOString()},
       `${nameOf(line.cust)} — delivered ${line.qtyDel??line.qty} ${line.type}, ${PAYNAME[p]}${(p==="cash"||p==="paynow")?" "+money(amt(line)):""}`);
     toast((CM[line.cust]||{}).needPhoto && !line.scene ? "Delivered — photo still needed" : "Delivered");
   }
   else if(a==="skip"){
     delete S.dpick[line.id];
     S.open=null;
-    saveLine(date, {...line, status:"skipped", qtyDel:0, payStatus:"unpaid", collected:0, by:"Driver", at:new Date().toISOString()},
+    saveLine(date, {...line, status:"skipped", qtyDel:0, payStatus:"unpaid", collected:0, src:null, by:"Driver", at:new Date().toISOString()},
       `${nameOf(line.cust)} — could not deliver`);
     toast("Marked not delivered");
   }
@@ -2965,6 +3098,15 @@ const onClick = async e=>{
     toast("Sent to office. Kin has it.");
   }
   else if(a==="tab"){ S.tab=t.dataset.k; S.cust=null; S.addQ=""; render(); }
+  else if(a==="resall"){ const d=S.resDate; lines(d).forEach(l=>{ const r=resDraft(d,l); if(r.status==="pending") r.status="delivered"; }); render(); }
+  else if(a==="resfill"){ const d=S.resDate; let n=parseInt(String(S.resBill).replace(/\D/g,""),10);
+    if(!n){ toast("Type the first bill number"); return; }
+    let k=0; routeSort(lines(d)).forEach(l=>{ const r=resDraft(d,l); if(r.status==="delivered" && !r.bill){ r.bill=String(n++); k++; } });
+    S.resBill=String(n); render(); toast(k?`Filled ${k} bill number${k===1?"":"s"}`:"No delivered stops without a bill no."); }
+  else if(a==="resx"){ S.resX=!S.resX; S.resQ=""; render(); if(S.resX){ const n=$("#resq"); if(n) n.focus(); } }
+  else if(a==="resadd"){ await resAddExtra(S.resDate, id); }
+  else if(a==="ressave"){ await resSave(S.resDate, false); }
+  else if(a==="resproc"){ await resSave(S.resDate, true); }
   else if(a==="cust"){ S.role="admin"; S.tab="restaurants"; S.cust=id; render(); }
   else if(a==="backcust"){ S.cust=null; render(); }
   else if(a==="sfnew"){ S.sf={mode:"container", kind:"bag30", ccy:"USD", types:{}}; render(); }
@@ -3184,6 +3326,14 @@ const onInput = e=>{
   const el=e.target;
   if(el.id==="addq"||el.id==="admq"){ S.addQ=el.value; const p=el.selectionStart; render();
     const n=$("#"+el.id); if(n){n.focus(); n.setSelectionRange(p,p);} }
+  else if(el.dataset.res){ const r=((S.res[S.resDate]||{})[el.dataset.res]); if(!r) return; const f=el.dataset.f; r[f]=el.value;
+    if(f==="status"){ const tr=el.closest("tr"); if(tr){ tr.className = (el.value==="delivered"?"res-ok":el.value==="skipped"?"res-skip":"");
+        const ps=tr.querySelector('[data-f="payStatus"]'), qd=tr.querySelector('[data-f="qtyDel"]');
+        if(ps) ps.disabled = el.value!=="delivered"; if(qd) qd.disabled = el.value==="skipped"; } } }
+  else if(el.dataset.resqty){ S.resQty[el.dataset.resqty]=el.value; }
+  else if(el.id==="resdate"){ if(el.value){ S.resDate=el.value; S.resX=false; render(); } }
+  else if(el.id==="resbill"){ S.resBill=el.value; }
+  else if(el.id==="resq"){ S.resQ=el.value; const p=el.selectionStart; render(); const n=$("#resq"); if(n){ n.focus(); n.setSelectionRange(p,p); } }
   else if(el.id==="gridq"){ S.gridQ=el.value; const p=el.selectionStart; render(); const n=$("#gridq"); if(n){n.focus(); n.setSelectionRange(p,p);} }
   else if(el.id==="gridall"){ S.gridAll=el.checked; render(); }
   else if(el.id==="invcut"){ S.invCut=el.value; render(); }

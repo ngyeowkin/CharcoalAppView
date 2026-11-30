@@ -340,3 +340,9 @@ tr.settled td{background:var(--ok-soft)}
 .form{display:flex;gap:9px;flex-wrap:wrap;align-items:end}
 .form label{display:grid;gap:3px}
 .form input,.form select{min-width:110px}
+
+/* Enter results (office, from the paper list) */
+.res table td{vertical-align:middle;padding-top:5px;padding-bottom:5px}
+.res select,.res input{padding:4px 6px;font-size:13px}
+.res tr.res-ok td{background:color-mix(in srgb,var(--ok) 7%,var(--panel))}
+.res tr.res-skip td{background:color-mix(in srgb,var(--bad) 8%,var(--panel))}
