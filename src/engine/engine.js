@@ -1247,8 +1247,34 @@ function viewDriver(){
            <div class="tny muted" style="text-align:center;margin-top:7px">Check the load out and left over above before you send.</div>`}
     </div>
     ${S.confirm?confirmDialog():""}
+    ${S.mthAsk?mthDialog():""}
   </div>
   ${driverBar()}`;
+}
+
+// Driver tapped "Mth invoice" on a restaurant that isn't on monthly terms: ask before switching it for good.
+function mthDialog(){
+  const l = ((S.days[TODAY]||{}).lines||{})[S.mthAsk]; if(!l) return "";
+  const c = CM[l.cust]||ALLCM[l.cust]||{name:nameOf(l.cust)};
+  return `<div class="ovl"><div class="dlg">
+    <div><div class="lbl">Change to monthly invoice?</div><h3>${esc(c.name)}</h3></div>
+    <div class="note">This restaurant is usually <b>${drvUsual(l.pay)}</b>. If you choose Yes, today&rsquo;s delivery goes on the monthly invoice, and <b>every delivery after this</b> to ${esc(c.name)} will be monthly invoice too.</div>
+    <div class="small muted">Collected cash today? Choose <b>No</b> and tap Cash.</div>
+    <div class="opts">
+      <button class="btn" style="flex:1" data-act="mth-no">No</button>
+      <button class="btn pri" style="flex:1" data-act="mth-yes">Yes, monthly invoice</button>
+    </div>
+  </div></div>`;
+}
+// Switch a restaurant (all its charcoal types) to monthly terms, plus its stops not yet delivered.
+async function setMonthly(cid, alsoLine){
+  const c = CM[cid]||ALLCM[cid]; if(!c) return;
+  const pids = SERVER_CUSTOMERS.filter(x=>x.acct===c.acct).map(x=>x.id);
+  const ups = [];
+  for(const d of dayKeys()) if(d>=TODAY) for(const l of lines(d))
+    if(pids.includes(l.cust) && (l.status==="pending" || l.id===alsoLine) && l.pay!=="M"){ l.pay="M"; ups.push({id:l.id, pay:"M"}); }
+  await saveCustMany(Object.fromEntries(pids.map(id=>[id,{pay:"M"}])), `${c.name} changed to monthly invoice by ${ME.name}`);
+  if(ups.length) await bulkLines(ups, "", TODAY);
 }
 
 function confirmDialog(){
@@ -1309,7 +1335,7 @@ function stopCard(l){
 function stopPanel(l,c){
   const h = restHistory(l.cust, 5).filter(x=>x.date!==TODAY).slice(0,4);
   const pick = drvPick(l);
-  const pays = ["cash", (l.pay==="M"||pick==="account")?"account":null, pick==="paynow"?"paynow":null, "unpaid"].filter(Boolean);
+  const pays = ["cash", "account", pick==="paynow"?"paynow":null, "unpaid"].filter(Boolean);  // Mth invoice always offered; non-monthly asks first
   const sk = "s__"+phKey(TODAY, l.id);
   return `<div class="panel">
     <div><div class="lbl">Where</div>
@@ -1613,7 +1639,7 @@ function resChanged(date){
 function resPayOpts(l, cur){
   const pay = l.pay || (CM[l.cust]||{}).pay;
   const o = [["cash","Cash"],["unpaid","Not paid"],["paynow","Bank (paid)"]];
-  if(pay==="M") o.unshift(["account","Mth invoice"]);
+  o.unshift(["account", pay==="M" ? "Mth invoice" : "Mth invoice (switch)"]);
   if(pay==="DC") o.push(["delayed","Delayed cash"]);
   if(cur && !o.some(x=>x[0]===cur)) o.push([cur, PAYNAME[cur]||cur]);
   return o;
@@ -2938,7 +2964,7 @@ function render(){
 }
 
 const onClick = async e=>{
-  if(e.target.classList && e.target.classList.contains("ovl")){ S.confirm=false; render(); return; }
+  if(e.target.classList && e.target.classList.contains("ovl")){ S.confirm=false; S.mthAsk=null; render(); return; }
   const t = e.target.closest("[data-act]");
   if(e.target.classList && e.target.classList.contains("lightbox")){ S.lb=null; renderBar(); return; }
   if(e.target.id==="tabDriver"){ S.role="driver"; S.open=null; S.dview="run"; render(); return; }
@@ -2963,8 +2989,17 @@ const onClick = async e=>{
       `${nameOf(line.cust)} — quantity set to ${v} ${line.type}`);
   }
   else if(a==="pay"){
+    if(t.dataset.p==="account" && line.pay!=="M"){ S.mthAsk = line.id; render(); return; }
     S.dpick[line.id] = t.dataset.p;
     render();
+  }
+  else if(a==="mth-no"){ S.mthAsk=null; render(); }
+  else if(a==="mth-yes"){
+    const l = ((S.days[TODAY]||{}).lines||{})[S.mthAsk]; S.mthAsk=null;
+    if(!l){ render(); return; }
+    S.dpick[l.id] = "account";
+    await setMonthly(l.cust, l.id);
+    toast(`${nameOf(l.cust)} is now monthly invoice`);
   }
   else if(a==="done"){
     const p = drvPick(line);
@@ -3326,7 +3361,12 @@ const onInput = e=>{
   const el=e.target;
   if(el.id==="addq"||el.id==="admq"){ S.addQ=el.value; const p=el.selectionStart; render();
     const n=$("#"+el.id); if(n){n.focus(); n.setSelectionRange(p,p);} }
-  else if(el.dataset.res){ const r=((S.res[S.resDate]||{})[el.dataset.res]); if(!r) return; const f=el.dataset.f; r[f]=el.value;
+  else if(el.dataset.res){ const r=((S.res[S.resDate]||{})[el.dataset.res]); if(!r) return; const f=el.dataset.f;
+    if(f==="payStatus" && el.value==="account"){ const l=((S.days[S.resDate]||{}).lines||{})[el.dataset.res];
+      if(l && l.pay!=="M"){ const nm=nameOf(l.cust);
+        if(!window.confirm(`Change ${nm} to monthly invoice?\n\nThis delivery and every delivery after it to ${nm} will be monthly invoice.`)){ el.value=r.payStatus; return; }
+        setMonthly(l.cust, l.id).then(()=>toast(`${nm} is now monthly invoice`)); } }
+    r[f]=el.value;
     if(f==="status"){ const tr=el.closest("tr"); if(tr){ tr.className = (el.value==="delivered"?"res-ok":el.value==="skipped"?"res-skip":"");
         const ps=tr.querySelector('[data-f="payStatus"]'), qd=tr.querySelector('[data-f="qtyDel"]');
         if(ps) ps.disabled = el.value!=="delivered"; if(qd) qd.disabled = el.value==="skipped"; } } }
