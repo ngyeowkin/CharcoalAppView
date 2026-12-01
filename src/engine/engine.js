@@ -59,7 +59,8 @@ const DEFPAY  = {C:"cash",PN:"paynow",M:"account",DC:"unpaid"};
 const PAYFULL = {C:"Cash",PN:"Bank",M:"Monthly",DC:"Delayed cash"};
 const DRVPAY = {cash:"Cash", paynow:"Bank", account:"Mth invoice", unpaid:"Not paid"};
 const DRVDEF = {C:"cash", PN:"unpaid", M:"account", DC:"unpaid"};
-const METH = {bank:"Bank", cash:"Cash", cheque:"Cheque"};
+const METH = {ocbc:"Bank · OCBC", posb:"Bank · POSB", cash:"Cash", bank:"Bank", cheque:"Cheque"};  // bank / cheque: older records only
+const PAYINTO = ["ocbc","posb","cash"];   // what the office can choose when marking a payment
 function drvPick(l){ if(S.dpick[l.id]) return S.dpick[l.id]; if(l.status==="delivered") return l.payStatus==="delayed"?"unpaid":l.payStatus; return DRVDEF[l.pay]||"cash"; }
 function drvLabel(ps){ return ps==="cash"?"Cash":ps==="paynow"?"Bank":ps==="account"?"Mth invoice":"Not paid"; }
 function drvUsual(pay){ return pay==="M"?"Mth invoice":pay==="PN"?"pays by bank &mdash; tap Not paid":pay==="DC"?"not paid on the spot":"Cash"; }
@@ -116,7 +117,7 @@ const S = {
   inv: {moves:{}},
   mv: {},
   costs: {shipments:{}, overheads:{}}, costWin: 6, sf: null, photoIds: {},
-  wa: null, waf: {}, waPaste: false, dpick: {}, dsel: {}, cashIn: {}, pc: null, payMethod: "bank", adding: false, addQ: "", addDate: "", sec: null, confirm: false,
+  wa: null, waf: {}, waPaste: false, dpick: {}, dsel: {}, cashIn: {}, pc: null, payMethod: "", adding: false, addQ: "", addDate: "", sec: null, confirm: false,
   dview: "run", drq: "", drTab: "all", drOpen: null,
   thumbs: {}, fullPh: {}, bcur: null, bshot: null, bbusy: false, lb: null,
   bq: [], bqRunning: 0, aiOk: null, bqMode: "glass", splits: [],
@@ -561,6 +562,7 @@ function pickedList(){
 }
 async function applyPaid(paid){
   const sel = pickedList(); if(!sel.length) return;
+  if(paid && !PAYINTO.includes(S.payMethod)){ toast("Choose where it was paid: OCBC, POSB or Cash"); const m=$("#paymethod"); if(m) m.focus(); return; }
   const at = new Date().toISOString(), rm = String(S.remark||"").trim();
   let n=0, tot=0; const names=new Set(), ups=[];
   sel.forEach(x=>{ const l=x.line;
@@ -569,9 +571,10 @@ async function applyPaid(paid){
     else { ["settled","setAt","setBy","setRemark","setMethod","setDay"].forEach(k=>delete l[k]);
       ups.push({id:l.id, settled:false, setAt:null, setRemark:null, setMethod:null, setDay:null}); }
     n++; tot+=amt(l); names.add(nameOf(l.cust)); });
-  S.pick={}; S.remark=""; render();
+  const meth = S.payMethod;
+  S.pick={}; S.remark=""; S.payMethod=""; render();
   const what = paid
-    ? `Payment received (${METH[S.payMethod]||S.payMethod}) — ${[...names].join(", ")}: ${n} deliver${n===1?"y":"ies"}, ${money(tot)}${rm?" — "+rm:""}`
+    ? `Payment received (${METH[meth]||meth}) — ${[...names].join(", ")}: ${n} deliver${n===1?"y":"ies"}, ${money(tot)}${rm?" — "+rm:""}`
     : `Payment un-marked — ${[...names].join(", ")}: ${n} deliver${n===1?"y":"ies"}, ${money(tot)}`;
   await bulkLines(ups, what, TODAY);
   toast(paid ? `${n} marked paid` : `${n} reopened`);
@@ -586,7 +589,7 @@ function payBar(){
     <span class="cnt">${sel.length} deliver${sel.length===1?"y":"ies"} &middot; ${money(tot)}</span>
     <span class="tny muted" style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(names.join(", "))}</span>
     <input type="text" id="payremark" value="${esc(S.remark)}" placeholder="e.g. PayNow 12 Sept, OCBC &mdash; goes on every line ticked" style="flex:1;min-width:220px" autocomplete="off">
-    <select id="paymethod" style="width:auto">${Object.keys(METH).map(k=>`<option value="${k}" ${S.payMethod===k?"selected":""}>${METH[k]}</option>`).join("")}</select>
+    <select id="paymethod" style="width:auto"><option value="" ${S.payMethod?"":"selected"} disabled>Paid into…</option>${PAYINTO.map(k=>`<option value="${k}" ${S.payMethod===k?"selected":""}>${METH[k]}</option>`).join("")}</select>
     <button class="btn pri" data-act="paygo">Mark paid</button>
     ${anyPaid?`<button class="btn" data-act="payundo">Mark unpaid</button>`:""}
     <button class="btn" data-act="payclear">Clear</button>
@@ -1625,7 +1628,7 @@ function resDraft(date, l){
   if(!d[l.id]){
     const c = CM[l.cust] || ALLCM[l.cust] || {};
     d[l.id] = {status:l.status, qtyDel:String(l.qtyDel ?? l.qty),
-      payStatus: l.status==="pending" ? (DRVDEF[l.pay||c.pay] || "cash") : l.payStatus,
+      payStatus: l.status==="pending" ? (DRVDEF[l.pay||c.pay] || "cash") : (l.payStatus==="paynow" && /^(ocbc|posb)$/.test(l.setMethod||"") ? "paynow:"+l.setMethod : l.payStatus),
       bill: l.bill || "", note: l.note || ""};
   }
   return d[l.id];
@@ -1634,11 +1637,11 @@ function resChanged(date){
   const d = S.res[date] || {};
   return lines(date).filter(l=>{ const r=d[l.id]; if(!r) return false;
     return r.status!==l.status || (r.status!=="pending" && +r.qtyDel!==+(l.qtyDel??l.qty))
-      || (r.status==="delivered" && r.payStatus!==l.payStatus) || (r.bill||"")!==(l.bill||"") || (r.note||"")!==(l.note||""); });
+      || (r.status==="delivered" && r.payStatus!==(l.payStatus==="paynow" && /^(ocbc|posb)$/.test(l.setMethod||"") ? "paynow:"+l.setMethod : l.payStatus)) || (r.bill||"")!==(l.bill||"") || (r.note||"")!==(l.note||""); });
 }
 function resPayOpts(l, cur){
   const pay = l.pay || (CM[l.cust]||{}).pay;
-  const o = [["cash","Cash"],["unpaid","Not paid"],["paynow","Bank (paid)"]];
+  const o = [["cash","Cash"],["unpaid","Not paid"],["paynow:ocbc","Paid · OCBC"],["paynow:posb","Paid · POSB"]];
   o.unshift(["account", pay==="M" ? "Mth invoice" : "Mth invoice (switch)"]);
   if(pay==="DC") o.push(["delayed","Delayed cash"]);
   if(cur && !o.some(x=>x[0]===cur)) o.push([cur, PAYNAME[cur]||cur]);
@@ -1707,6 +1710,12 @@ function paneResults(){
     ${q&&!hits.length?'<div class="pad small muted">No match.</div>':""}
   </div>`:""}`;
 }
+// keep the Save button in step with edits typed into the table (those don't redraw the screen)
+function resRefreshSave(){
+  const b = document.querySelector('button[data-act="ressave"]'); if(!b) return;
+  const ch = resChanged(S.resDate).length;
+  b.disabled = !ch; b.textContent = ch ? `Save ${ch} change${ch===1?"":"s"}` : "Save results";
+}
 async function resAddExtra(date, cid){
   const c = CM[cid]; if(!c) return;
   const day = S.days[date] || {lines:{}};
@@ -1733,10 +1742,11 @@ async function resSave(date, process){
   const ups = resChanged(date).map(l=>{
     const r = d[l.id], st = r.status;
     const qd = st==="skipped" ? 0 : (st==="pending" ? (l.qtyDel??l.qty) : (+r.qtyDel||0));
-    const ps = st==="delivered" ? r.payStatus : "unpaid";
+    const [ps, bank] = st==="delivered" ? r.payStatus.split(":") : ["unpaid"];
     const tot = Math.round(qd*(l.price||0)*100)/100;
     return Object.assign({id:l.id, status:st, qtyDel:qd, payStatus:ps, collected:(ps==="cash"||ps==="paynow")?tot:0,
-      bill:normBill(r.bill)||null, note:r.note||null, src:"paper", fresh:false, by:who(), at:now}, late?{late:true}:{});
+      bill:normBill(r.bill)||null, note:r.note||null, src:"paper", fresh:false, by:who(), at:now}, late?{late:true}:{},
+      ps==="paynow" ? {setMethod:bank||null} : {});
   });
   if(ups.length){
     const dl = ups.filter(u=>u.status==="delivered").length, sk = ups.filter(u=>u.status==="skipped").length;
@@ -3366,7 +3376,7 @@ const onInput = e=>{
       if(l && l.pay!=="M"){ const nm=nameOf(l.cust);
         if(!window.confirm(`Change ${nm} to monthly invoice?\n\nThis delivery and every delivery after it to ${nm} will be monthly invoice.`)){ el.value=r.payStatus; return; }
         setMonthly(l.cust, l.id).then(()=>toast(`${nm} is now monthly invoice`)); } }
-    r[f]=el.value;
+    r[f]=el.value; resRefreshSave();
     if(f==="status"){ const tr=el.closest("tr"); if(tr){ tr.className = (el.value==="delivered"?"res-ok":el.value==="skipped"?"res-skip":"");
         const ps=tr.querySelector('[data-f="payStatus"]'), qd=tr.querySelector('[data-f="qtyDel"]');
         if(ps) ps.disabled = el.value!=="delivered"; if(qd) qd.disabled = el.value==="skipped"; } } }
