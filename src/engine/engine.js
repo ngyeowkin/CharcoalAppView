@@ -424,7 +424,38 @@ function cashExpected(date){
   const st = lines(date).filter(l=>l.status==="delivered" && l.payStatus==="cash");
   const db = driverDebtCash(date);
   const stopAmt = st.reduce((t,l)=>t+amt(l),0), debtAmt = db.reduce((t,l)=>t+amt(l),0);
-  return {stops:st.length, stopAmt, debts:db.length, debtAmt, total:Math.round((stopAmt+debtAmt)*100)/100};
+  const po = payoutsOf(date), paid = po.reduce((t,p)=>t+(+p.amt||0),0);
+  return {stops:st.length, stopAmt, debts:db.length, debtAmt, paid, po, total:Math.round((stopAmt+debtAmt-paid)*100)/100};
+}
+/* ---- cash the driver paid out of the day's collections ---- */
+const POTYPES = [["helper","Helper"],["cashcard","Cash card"],["diesel","Diesel"],["other","Other"]];
+const PONAME = Object.fromEntries(POTYPES);
+function payoutsOf(date){ return ((S.days[date]||{}).payouts)||[]; }
+function poText(po){ return po.map(p=>`${PONAME[p.type]||p.type} ${money(+p.amt||0)}${p.note?" ("+p.note+")":""}`).join(", "); }
+async function savePayouts(date, list, what){ await saveDay(date, {payouts:list}, what); }
+function secPaid(date){
+  const po = payoutsOf(date), open = S.sec==="paid", f = S.po||{};
+  const sum = po.length ? po.map(p=>`${PONAME[p.type]||p.type} ${money(+p.amt||0)}`).join("  ·  ") : "none today";
+  return `<div class="sec" data-open="${open?1:0}">
+    <button class="sechead" data-act="sec" data-k="paid">
+      <span class="lbl">Paid out</span>
+      <span class="sum">${esc(sum)}</span>
+      <span class="car">&#9656;</span>
+    </button>
+    ${open?`<div class="pad" style="display:grid;gap:8px">
+      <div class="tny muted">Cash you paid out of today&rsquo;s collections &mdash; helper, cash card top-up, diesel. It&rsquo;s taken off the cash you hand over.</div>
+      ${po.map(p=>`<div class="row" style="justify-content:space-between;gap:8px;border-bottom:1px solid var(--line);padding-bottom:6px">
+          <span><b>${esc(PONAME[p.type]||p.type)}</b>${p.note?` <span class="small muted">&middot; ${esc(p.note)}</span>`:""}</span>
+          <span class="row" style="gap:8px"><b class="num">${money(+p.amt||0)}</b><button class="btn small" style="padding:3px 9px" data-act="podel" data-pid="${esc(p.id)}" aria-label="Remove">&times;</button></span>
+        </div>`).join("")}
+      <div class="opts" style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:6px">${POTYPES.map(([k,n])=>`<button class="opt" style="padding:10px 2px;font-size:13px;white-space:nowrap" data-act="potype" data-k="${k}" aria-pressed="${f.type===k}">${n}</button>`).join("")}</div>
+      ${f.type?`<div class="row" style="gap:6px">
+          <input type="text" inputmode="decimal" id="poamt" class="num" placeholder="$ amount" value="${esc(f.amt||"")}" style="width:96px">
+          <input type="text" id="ponote" placeholder="${f.type==="helper"?"Name (optional)":f.type==="diesel"?"Where (optional)":"Note (optional)"}" value="${esc(f.note||"")}" style="flex:1;min-width:0">
+          <button class="btn pri" data-act="poadd">Add</button>
+        </div>`:""}
+    </div>`:""}
+  </div>`;
 }
 function cashState(date){
   const e = cashExpected(date), rec = (S.days[date]||{}).cashIn;
@@ -1238,6 +1269,7 @@ function viewDriver(){
 
     ${secLoad(date)}
     ${secLeft(date)}
+    ${secPaid(date)}
 
     <div class="endzone">
       ${processed
@@ -1301,6 +1333,7 @@ function confirmDialog(){
       ${skip.length?`<div class="sumrow"><span>Could not deliver</span><b>${skip.length}</b></div>`:""}
       ${(()=>{const np=del.filter(l=>l.payStatus==="unpaid"||l.payStatus==="delayed").length;
         return np?`<div class="sumrow"><span style="color:var(--warn)">Not paid on the spot</span><b style="color:var(--warn)">${np} stop${np===1?"":"s"}</b></div>`:"";})()}
+      ${payoutsOf(date).length?`<div class="sumrow"><span>Paid out</span><b>${esc(poText(payoutsOf(date)))}</b></div>`:""}
       <div class="sumrow"><span>Left over counted</span><b>${leftCounted?LOAD_ORDER.filter(t=>(day.left||{})[t]).map(t=>day.left[t]+" "+t).join(", ")||"none":"—"}</b></div>
     </div>
     ${warn.length?`<div class="note">${warn.map(w=>esc(w)).join("<br>")}</div>`:""}
@@ -1518,7 +1551,7 @@ function cashCard(){
   const openAll = rows.filter(x=>x.st!=="done"), done = rows.filter(x=>x.st==="done").slice(0,5);
   const open = S.cashAll ? openAll : openAll.slice(0,3);
   const head = x => `<div class="row" style="justify-content:space-between"><b>${esc(fmtD(x.d))}</b><b class="num">${money(x.e.total)}</b></div>
-    <div class="tny muted">${x.e.stops} cash stop${x.e.stops===1?"":"s"} ${money(x.e.stopAmt)}${x.e.debts?` + ${x.e.debts} old bill${x.e.debts===1?"":"s"} collected ${money(x.e.debtAmt)}`:""}</div>`;
+    <div class="tny muted">${x.e.stops} cash stop${x.e.stops===1?"":"s"} ${money(x.e.stopAmt)}${x.e.debts?` + ${x.e.debts} old bill${x.e.debts===1?"":"s"} collected ${money(x.e.debtAmt)}`:""}${x.e.paid?` &minus; paid out ${money(x.e.paid)}: ${esc(poText(x.e.po))}`:""}</div>`;
   return `<div class="card" style="border-top:3px solid var(--ok)">
     <div class="pad" style="border-bottom:1px solid var(--line)">
       <div class="lbl" style="color:var(--ok)">Cash from driver</div>
@@ -1656,7 +1689,7 @@ function paneResults(){
   const ch = resChanged(date).length;
   const processed = day && day.status==="processed";
   const cash = ls.reduce((t,l)=>{ const r=d[l.id]; if(r.status!=="delivered"||r.payStatus!=="cash") return t;
-    return t + Math.round((+r.qtyDel||0)*(l.price||0)*100)/100; }, 0);
+    return t + Math.round((+r.qtyDel||0)*(l.price||0)*100)/100; }, 0) - payoutsOf(date).reduce((t,p)=>t+(+p.amt||0),0);
   const q = S.resQ.trim().toLowerCase();
   const hits = q ? CUSTOMERS.filter(c=>c.name.toLowerCase().includes(q)||(c.billing||"").toLowerCase().includes(q)).slice(0,6) : [];
   const sel = (id, f, opts, cur, dis) => `<select data-res="${id}" data-f="${f}"${dis?" disabled":""}>${opts.map(([v,t])=>`<option value="${v}"${v===cur?" selected":""}>${t}</option>`).join("")}</select>`;
@@ -3003,6 +3036,15 @@ const onClick = async e=>{
     S.dpick[line.id] = t.dataset.p;
     render();
   }
+  else if(a==="potype"){ S.po = (S.po&&S.po.type===t.dataset.k) ? null : {type:t.dataset.k, amt:"", note:""}; render(); const n=$("#poamt"); if(n) n.focus(); }
+  else if(a==="poadd"){ const f=S.po||{}, v=Math.round(parseFloat(String(f.amt||"").replace(/[^\d.]/g,""))*100)/100;
+    if(!f.type || !(v>0)){ toast("Type the amount"); return; }
+    const d=S.role==="driver"?TODAY:S.adminDate, p={id:Date.now().toString(36), type:f.type, amt:v, note:String(f.note||"").trim(), at:new Date().toISOString(), by:ME.name};
+    S.po=null;
+    await savePayouts(d, payoutsOf(d).concat([p]), `Paid out — ${PONAME[p.type]} ${money(v)}${p.note?" ("+p.note+")":""}`);
+    toast(`${PONAME[p.type]} ${money(v)} recorded`); }
+  else if(a==="podel"){ const d=S.role==="driver"?TODAY:S.adminDate, p=payoutsOf(d).find(x=>x.id===t.dataset.pid); if(!p) return;
+    await savePayouts(d, payoutsOf(d).filter(x=>x.id!==p.id), `Paid out removed — ${PONAME[p.type]||p.type} ${money(+p.amt||0)}`); }
   else if(a==="mth-no"){ S.mthAsk=null; render(); }
   else if(a==="mth-yes"){
     const l = ((S.days[TODAY]||{}).lines||{})[S.mthAsk]; S.mthAsk=null;
@@ -3380,6 +3422,7 @@ const onInput = e=>{
     if(f==="status"){ const tr=el.closest("tr"); if(tr){ tr.className = (el.value==="delivered"?"res-ok":el.value==="skipped"?"res-skip":"");
         const ps=tr.querySelector('[data-f="payStatus"]'), qd=tr.querySelector('[data-f="qtyDel"]');
         if(ps) ps.disabled = el.value!=="delivered"; if(qd) qd.disabled = el.value==="skipped"; } } }
+  else if(el.id==="poamt"||el.id==="ponote"){ if(S.po) S.po[el.id==="poamt"?"amt":"note"]=el.value; }
   else if(el.dataset.resqty){ S.resQty[el.dataset.resqty]=el.value; }
   else if(el.id==="resdate"){ if(el.value){ S.resDate=el.value; S.resX=false; render(); } }
   else if(el.id==="resbill"){ S.resBill=el.value; }
