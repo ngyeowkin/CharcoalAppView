@@ -414,10 +414,33 @@ async function saveRoute(order){
 }
 
 /* ---- cash the driver hands over ---- */
+const DRV_CASH_RM = "Cash collected by driver";
+// Old cash bills a restaurant still owes (not monthly-invoice ones), worked out once per screen draw.
+let OWC = null;
+function owedAll(){ return OWC || (OWC = oddUnpaid()); }
+function owedBills(cid, beforeDate){ const k=acctOf(cid); return owedAll().filter(x=>acctOf(x.cust)===k && x.date<beforeDate).sort((a,b)=>a.date.localeCompare(b.date)); }
+function paidOldOn(cid, date){ const k=acctOf(cid); return driverDebtCash(date).filter(x=>acctOf(x.cust)===k); }
+// The "owes old bills" box on a stop: tick the ones paid now, one press to record them against that day.
+function owedBlock(l, date){
+  const ob = owedBills(l.cust, date), paid = paidOldOn(l.cust, date);
+  if(!ob.length && !paid.length) return "";
+  const tot = ob.reduce((t,x)=>t+amt(x),0);
+  const sel = ob.filter(x=>S.dsel[pkey(x.date,x.id)] && !x.claim), selAmt = sel.reduce((t,x)=>t+amt(x),0);
+  return `<div style="border:2px solid var(--warn);border-radius:9px;padding:9px 10px;background:var(--warn-soft)">
+    ${ob.length?`<div class="lbl" style="color:var(--warn)">Owes ${ob.length} old bill${ob.length===1?"":"s"} &middot; ${money(tot)}</div>
+      <div class="tny muted" style="margin:2px 0 4px">If they pay you now, tick the bill${ob.length===1?"":"s"} they pay, then press Collected.</div>
+      ${ob.map(x=>{ const k=pkey(x.date,x.id); return `<label style="display:flex;gap:9px;align-items:center;padding:6px 0;cursor:pointer">
+        <input type="checkbox" class="pickbox" style="width:22px;height:22px" data-act="dsel" data-k="${k}" ${S.dsel[k]?"checked":""} ${x.claim?"disabled":""}>
+        <span style="flex:1">${esc(fmtD(x.date))}${x.bill&&x.bill!=="-"?" &middot; #"+esc(x.bill):""}${x.claim?'<br><span class="tny" style="color:var(--acct)">Said paid by bank &mdash; office checking</span>':""}</span>
+        <span class="num">${x.qtyDel??x.qty} ${esc(x.type)} &middot; <b>${money(amt(x))}</b></span></label>`; }).join("")}
+      ${sel.length?`<button class="btn pri" style="padding:12px;width:100%;margin-top:4px" data-act="drcash" data-id="${esc(acctOf(l.cust))}" data-d="${date}">Collected cash &mdash; ${sel.length} bill${sel.length===1?"":"s"}, ${money(selAmt)}</button>`:""}`:""}
+    ${paid.length?`<div class="tny" style="color:var(--ok);margin-top:${ob.length?6:0}px"><b>Old bills paid ${date===TODAY?"today":"on "+esc(fmtDM(date))}:</b> ${paid.map(x=>`${esc(fmtD(x.date))} ${money(amt(x))} &#10003; ${esc(fmtT(x.setAt))}`).join(" &middot; ")}</div>`:""}
+  </div>`;
+}
 function driverDebtCash(date){
   const out=[];
   for(const d of dayKeys()) for(const l of lines(d))
-    if(l.settled && l.setBy==="Driver" && l.setMethod==="cash" && l.setDay===date) out.push({date:d, ...l});
+    if(l.settled && l.setMethod==="cash" && l.setDay===date && (l.setBy==="Driver" || l.setRemark===DRV_CASH_RM)) out.push({date:d, ...l});
   return out;
 }
 function cashExpected(date){
@@ -1357,7 +1380,7 @@ function stopCard(l){
   const stopCls = l.status==="skipped" ? "skip" : done ? "done" : lastMin ? `lastmin${l.fresh?" unseen":""}${arrive?" arrive":""}` : "";
   return `<div class="stop ${stopCls}"${lastMin&&l.fresh?` style="--ph:-${((Date.now()%2400)/1000).toFixed(2)}s"`:""}>
     <button class="stopbar" data-act="open" data-id="${l.id}">
-      <span class="who"><b>${esc(c.name)}${lastMin?(l.fresh?' <span class="chip c-last">NEW</span>':' <span class="chip c-last-q tny">Last minute</span>'):""}${l.late?' <span class="chip c-warn tny">fixed later</span>':""}${c.needPhoto&&!l.scene?' <span class="chip c-em tny">Photo needed</span>':""}</b>${sub||(lastMin&&l.addedAt?`<span class="st" style="color:var(--lastmin)">added ${esc(fmtT(l.addedAt))}</span>`:"")}</span>
+      <span class="who"><b>${esc(c.name)}${lastMin?(l.fresh?' <span class="chip c-last">NEW</span>':' <span class="chip c-last-q tny">Last minute</span>'):""}${(n=>n?` <span class="chip c-warn tny">Owes ${n}</span>`:"")(owedBills(l.cust, TODAY).length)}${l.late?' <span class="chip c-warn tny">fixed later</span>':""}${c.needPhoto&&!l.scene?' <span class="chip c-em tny">Photo needed</span>':""}</b>${sub||(lastMin&&l.addedAt?`<span class="st" style="color:var(--lastmin)">added ${esc(fmtT(l.addedAt))}</span>`:"")}</span>
       <span class="nums">
         <span class="qt"><span class="c-q${q.indexOf(".")>-1?" sm":""}">${q}</span><span class="c-t">${esc(l.type)}</span></span>
         <span class="c-u">${money(l.price)}</span>
@@ -1407,6 +1430,7 @@ function stopPanel(l,c){
           return `<span class="tny"> &middot; last time ${money(p.price)} on ${esc(fmtD(p.date))}</span>`;})()}
       </div>
     </div>
+    ${owedBlock(l, TODAY)}
     <div><div class="lbl">Payment &mdash; usually ${drvUsual(l.pay)}</div>
       <div class="opts" style="display:grid;grid-template-columns:${pays.length===4?"1fr 1fr":pays.length===3?"1fr 1fr 1fr":"1fr 1fr"}">${pays.map(p=>{
         return `<button class="opt ${p==="unpaid"?"":"ok"}" style="padding:11px 6px;font-size:15px" data-act="pay" data-id="${l.id}" data-p="${p}" aria-pressed="${pick===p}">${DRVPAY[p]}</button>`;}).join("")}</div>
@@ -1689,7 +1713,8 @@ function paneResults(){
   const ch = resChanged(date).length;
   const processed = day && day.status==="processed";
   const cash = ls.reduce((t,l)=>{ const r=d[l.id]; if(r.status!=="delivered"||r.payStatus!=="cash") return t;
-    return t + Math.round((+r.qtyDel||0)*(l.price||0)*100)/100; }, 0) - payoutsOf(date).reduce((t,p)=>t+(+p.amt||0),0);
+    return t + Math.round((+r.qtyDel||0)*(l.price||0)*100)/100; }, 0) - payoutsOf(date).reduce((t,p)=>t+(+p.amt||0),0)
+    + driverDebtCash(date).reduce((t,x)=>t+amt(x),0);   // old bills the driver collected that day
   const q = S.resQ.trim().toLowerCase();
   const hits = q ? CUSTOMERS.filter(c=>c.name.toLowerCase().includes(q)||(c.billing||"").toLowerCase().includes(q)).slice(0,6) : [];
   const sel = (id, f, opts, cur, dis) => `<select data-res="${id}" data-f="${f}"${dis?" disabled":""}>${opts.map(([v,t])=>`<option value="${v}"${v===cur?" selected":""}>${t}</option>`).join("")}</select>`;
@@ -1714,14 +1739,16 @@ function paneResults(){
       <tbody>${ls.map((l,i)=>{ const r=d[l.id], c=CM[l.cust]||ALLCM[l.cust]||{};
         return `<tr class="${r.status==="delivered"?"res-ok":r.status==="skipped"?"res-skip":""}">
         <td class="num muted">${i+1}</td>
-        <td><b>${esc(nameOf(l.cust))}</b><div class="tny muted">${esc(l.type)} &middot; planned ${l.qty} &middot; ${esc(PAYFULL[l.pay||c.pay]||"")}</div></td>
+        <td><b>${esc(nameOf(l.cust))}</b>${(()=>{ const n=owedBills(l.cust,date).length, p=paidOldOn(l.cust,date).length;
+            return n||p ? ` <button class="chip ${n?"c-warn":"c-ok"} tny" style="border:0;cursor:pointer" data-act="resowe" data-id="${l.id}">${n?`Owes ${n}`:`Old bill paid`} ${S.resOwe===l.id?"&#9652;":"&#9662;"}</button>` : ""; })()}
+          <div class="tny muted">${esc(l.type)} &middot; planned ${l.qty} &middot; ${esc(PAYFULL[l.pay||c.pay]||"")}</div></td>
         <td>${sel(l.id,"status",[["pending","—"],["delivered","Delivered"],["skipped","Not delivered"]],r.status)}</td>
         <td class="ta-r"><input type="text" inputmode="decimal" class="num" data-res="${l.id}" data-f="qtyDel" value="${esc(r.qtyDel)}" style="width:58px;text-align:right"${r.status==="skipped"?" disabled":""}></td>
         <td>${sel(l.id,"payStatus",resPayOpts(l,r.payStatus),r.payStatus,r.status!=="delivered")}</td>
         <td><input type="text" inputmode="numeric" class="num" data-res="${l.id}" data-f="bill" value="${esc(r.bill)}" placeholder="—" style="width:84px"></td>
         <td><input type="text" data-res="${l.id}" data-f="note" value="${esc(r.note)}" placeholder="" style="min-width:120px;width:100%"></td>
         <td class="tny muted" style="white-space:nowrap">${l.status!=="pending"?`${l.src==="paper"?'<span class="chip c-mute tny">paper</span> ':""}${esc(l.by||"")} ${esc(fmtT(l.at))}`:""}</td>
-      </tr>`; }).join("")}</tbody>
+      </tr>${S.resOwe===l.id?`<tr><td></td><td colspan="7" style="max-width:520px">${owedBlock(l, date)}</td></tr>`:""}`; }).join("")}</tbody>
     </table></div>
     <div class="pad row" style="justify-content:space-between;border-top:1px solid var(--line);gap:8px;flex-wrap:wrap">
       <button class="btn" data-act="resx">${S.resX?"&times; Close extra stop":"+ Extra stop"}</button>
@@ -2994,6 +3021,7 @@ function softRender(){
 }
 function render(){
   if(!$("#app")) return;
+  OWC = null;
   pendingRender = false;
   const g = document.querySelector(".gwrap");
   const sx = g?g.scrollLeft:null, sy = g?g.scrollTop:null;
@@ -3088,18 +3116,19 @@ const onClick = async e=>{
   else if(a==="dsel"){ const k=t.dataset.k; if(S.dsel[k]) delete S.dsel[k]; else S.dsel[k]=true; render(); }
   else if(a==="drcash"||a==="drbank"){
     const ob=(driverOwing()[id]||[]).filter(l=>S.dsel[pkey(l.date,l.id)]); if(!ob.length) return;
+    const onDay = t.dataset.d || TODAY;
     const at=new Date().toISOString(), byDate={};
     ob.forEach(l=>{ (byDate[l.date]=byDate[l.date]||[]).push(l.id); });
     const ups=[];
     for(const d of Object.keys(byDate)){ const dy=S.days[d]; if(!dy) continue;
       byDate[d].forEach(lid=>{ const l=dy.lines[lid]; if(!l) return;
-        if(a==="drcash"){ Object.assign(l, {settled:true, setAt:at, setBy:"Driver", setMethod:"cash", setDay:TODAY, setRemark:"Cash collected by driver"}); delete l.claim;
-          ups.push({id:l.id, settled:true, setAt:at, setMethod:"cash", setDay:TODAY, setRemark:"Cash collected by driver", claim:null}); }
+        if(a==="drcash"){ Object.assign(l, {settled:true, setAt:at, setBy:"Driver", setMethod:"cash", setDay:onDay, setRemark:DRV_CASH_RM}); delete l.claim;
+          ups.push({id:l.id, settled:true, setAt:at, setMethod:"cash", setDay:onDay, setRemark:DRV_CASH_RM, claim:null}); }
         else { l.claim={at, by:"Driver", day:TODAY}; ups.push({id:l.id, claim:l.claim}); } }); }
     const tot=ob.reduce((x,l)=>x+amt(l),0), nm=(RESTS[id]||{}).name||"";
     S.dsel={}; render();
-    await bulkLines(ups, a==="drcash" ? `Driver collected cash — ${nm}: ${ob.length} old bill${ob.length===1?"":"s"}, ${money(tot)}`
-                              : `Driver: ${nm} says ${ob.length} bill${ob.length===1?"":"s"} (${money(tot)}) paid by bank — office to check`, TODAY);
+    await bulkLines(ups, a==="drcash" ? `Driver collected cash${onDay!==TODAY?" on "+fmtD(onDay):""} — ${nm}: ${ob.length} old bill${ob.length===1?"":"s"} (${ob.map(l=>fmtDM(l.date)).join(", ")}), ${money(tot)}`
+                              : `Driver: ${nm} says ${ob.length} bill${ob.length===1?"":"s"} (${money(tot)}) paid by bank — office to check`, onDay);
     toast(a==="drcash" ? "Marked paid — hand the cash to Kin" : "Sent to the office to check");
   }
   else if(a==="drbills"){ S.dview="bills"; S.bshot=null; S.bcur=null; window.scrollTo(0,0); render(); }
@@ -3185,6 +3214,7 @@ const onClick = async e=>{
     toast("Sent to office. Kin has it.");
   }
   else if(a==="tab"){ S.tab=t.dataset.k; S.cust=null; S.addQ=""; render(); }
+  else if(a==="resowe"){ S.resOwe = S.resOwe===id ? null : id; render(); }
   else if(a==="resall"){ const d=S.resDate; lines(d).forEach(l=>{ const r=resDraft(d,l); if(r.status==="pending") r.status="delivered"; }); render(); }
   else if(a==="resfill"){ const d=S.resDate; let n=parseInt(String(S.resBill).replace(/\D/g,""),10);
     if(!n){ toast("Type the first bill number"); return; }
