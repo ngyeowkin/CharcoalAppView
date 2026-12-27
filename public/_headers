@@ -1,5 +1,7 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
+/version.json
+  Cache-Control: no-store
 /*
   X-Frame-Options: DENY
   X-Content-Type-Options: nosniff
