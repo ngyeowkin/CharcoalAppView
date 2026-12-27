@@ -23,18 +23,12 @@ npm run dev                    # http://localhost:5173
 | `src/views/` | Sign-in, the app shell, and the Team (logins) page |
 | `src/api.js` | Talking to the server |
 
-## Deploy to Cloudflare Pages
+## Going live
 
-Cloudflare dashboard → Workers & Pages → Create → Pages → connect the GitHub repo:
+Work on the `dev` branch. `main` is what is live and is only moved by `release.command`
+in the outer folder, which releases the api and these screens together.
 
-- Root directory: `view`
-- Build command: `npm run build`
-- Build output directory: `dist`
-- Environment variable: `VITE_API_URL = https://api.sgcharcoal.com` (your Rails server)
-
-Or from your Mac: `VITE_API_URL=https://api.sgcharcoal.com npm run deploy`.
-
-On the server set `CORS_ORIGINS` to the Pages address. On the driver's phone, open the
+On the driver's phone, open the
 site and "Add to Home Screen".
 # CharcoalAppView
 # CharcoalAppView

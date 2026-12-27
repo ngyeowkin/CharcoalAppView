@@ -6,8 +6,7 @@
   "scripts": {
     "dev": "vite --host",
     "build": "vite build",
-    "preview": "vite preview --host",
-    "deploy": "vite build && npx wrangler pages deploy dist --project-name charcoal-view"
+    "preview": "vite preview --host"
   },
   "dependencies": {
     "jspdf": "^4.2.1",
