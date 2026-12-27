@@ -346,3 +346,8 @@ tr.settled td{background:var(--ok-soft)}
 .res select,.res input{padding:4px 6px;font-size:13px}
 .res tr.res-ok td{background:color-mix(in srgb,var(--ok) 7%,var(--panel))}
 .res tr.res-skip td{background:color-mix(in srgb,var(--bad) 8%,var(--panel))}
+
+/* moving between days (Tabulate, Enter results) */
+.daynav{gap:5px;flex-wrap:wrap}
+.waitday{display:grid;gap:1px;text-align:left;padding:6px 10px}
+.waitday[aria-pressed="true"]{outline:2px solid var(--ember);outline-offset:-1px}

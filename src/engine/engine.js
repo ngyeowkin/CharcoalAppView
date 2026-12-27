@@ -1602,6 +1602,35 @@ function cashCard(){
   </div>`;
 }
 
+/* ===================== office: moving between days ===================== */
+const stepDay = (s, n) => { const [y,m,d]=s.split("-").map(Number); return new Date(Date.UTC(y, m-1, d+n)).toISOString().slice(0,10); };
+// which: "res" = Enter results, "adm" = Tabulate
+function dayNav(which, date){
+  const b = (d, label, tip) => `<button class="btn" data-act="goday" data-w="${which}" data-d="${d}" title="${esc(tip||fmtD(d))}" aria-label="${esc(tip||fmtD(d))}"${d===date?" disabled":""}>${label}</button>`;
+  return `<span class="row daynav">
+      ${b(stepDay(date,-1), "&lsaquo;", "Previous day: "+fmtD(stepDay(date,-1)))}
+      <input type="date" id="${which}date" value="${esc(date)}" style="width:auto" aria-label="Pick a date">
+      ${b(stepDay(date,1), "&rsaquo;", "Next day: "+fmtD(stepDay(date,1)))}
+      ${b(stepDay(TODAY,-1), "Yesterday")}${b(TODAY, "Today")}</span>`;
+}
+// past days with stops on them that nobody has processed yet, oldest first
+function waitingDays(){
+  return dayKeys().filter(d=>d<TODAY && S.days[d].status!=="processed").sort()
+    .map(d=>{ const ls=lines(d); return {d, n:ls.length, left:ls.filter(l=>l.status==="pending").length}; }).filter(x=>x.n);
+}
+function waitingCard(date){
+  const all = waitingDays(); if(!all.length) return "";
+  const show = S.waitAll ? all : all.slice(0,8);
+  const cur = all.find(x=>x.d===date); if(cur && !show.includes(cur)) show.push(cur);
+  return `<div class="card" style="margin-bottom:12px"><div class="pad" style="display:grid;gap:8px">
+      <div><b>${all.length} day${all.length===1?"":"s"} waiting for you</b> <span class="small muted">oldest first &mdash; tap a day to open it</span></div>
+      <div class="row" style="flex-wrap:wrap;gap:6px">
+        ${show.map(x=>`<button class="btn waitday" data-act="goday" data-w="res" data-d="${x.d}" aria-pressed="${x.d===date}">
+          <b>${esc(fmtD(x.d))}</b><span class="tny">${resChanged(x.d).length ? "not saved yet" : x.left ? x.left+" of "+x.n+" to enter" : "ready to process"}</span></button>`).join("")}
+        ${all.length>8?`<button class="btn" data-act="waitall">${S.waitAll?"Show fewer":`Show all ${all.length}`}</button>`:""}
+      </div></div></div>`;
+}
+
 function paneToday(){
   const date = S.adminDate, day = S.days[date];
   const ls = day?lines(date):[], L = day?loadList(date):{acc:{},tot:0};
@@ -1616,7 +1645,7 @@ function paneToday(){
   return `<div class="ph"><h2>${esc(fmtDL(date))}</h2>
     <div class="row">
       <button class="btn pri" data-act="notoggle">${S.noOpen?"&times; Close":"+ New order"}</button>
-      <input type="date" id="admdate" value="${date}" style="width:auto">
+      ${dayNav("adm", date)}
       ${sent?`<span class="chip ${day.status==="processed"?"c-ok":"c-em"}">${day.status==="processed"?"Processed":"With driver"}</span>`:'<span class="chip c-mute">Draft</span>'}
     </div></div>
   ${S.noOpen?newOrderPanel(date, sent):""}
@@ -1624,7 +1653,7 @@ function paneToday(){
   <div class="two">
     <div class="card">
       <div class="pad row" style="justify-content:space-between;border-bottom:1px solid var(--line)">
-        <b class="disp" style="font-size:18px">Today&rsquo;s list &middot; ${ls.length} stops</b>
+        <b class="disp" style="font-size:18px">${date===TODAY?"Today&rsquo;s list":esc(fmtD(date))+" list"} &middot; ${ls.length} stops</b>
         <span class="small muted num">${money(ls.reduce((s,l)=>s+amt(l),0))}</span>
       </div>
       <div class="scroll"><table>
@@ -1720,9 +1749,10 @@ function paneResults(){
   const sel = (id, f, opts, cur, dis) => `<select data-res="${id}" data-f="${f}"${dis?" disabled":""}>${opts.map(([v,t])=>`<option value="${v}"${v===cur?" selected":""}>${t}</option>`).join("")}</select>`;
   return `<div class="ph"><h2>Enter results</h2>
     <div class="row">
-      <input type="date" id="resdate" value="${esc(date)}" style="width:auto">
+      ${dayNav("res", date)}
       ${day?`<span class="chip ${processed?"c-ok":day.status==="draft"?"c-mute":"c-em"}">${processed?"Processed":day.status==="draft"?"Draft":"With driver"}</span>`:""}
     </div></div>
+  ${waitingCard(date)}
   <p class="small muted" style="margin:-4px 0 12px">Key in the driver&rsquo;s paper list for ${esc(fmtDL(date))}. Payment is pre-filled from each restaurant&rsquo;s usual terms &mdash; only change what&rsquo;s different, then save. Everything you save here is tagged <span class="chip c-mute tny">paper</span> with your name and the time you entered it.${processed?` <b style="color:var(--warn)">This day is already processed &mdash; changes are marked as edited after processing.</b>`:""}</p>
   ${!ls.length && !S.resX ? `<div class="card"><div class="pad empty">Nothing tabulated for ${esc(fmtDL(date))}. Pick another date, or use <b>+ Extra stop</b> if the driver delivered without a list.</div></div>` : `
   <div class="card res">
@@ -3215,6 +3245,8 @@ const onClick = async e=>{
   }
   else if(a==="tab"){ S.tab=t.dataset.k; S.cust=null; S.addQ=""; render(); }
   else if(a==="resowe"){ S.resOwe = S.resOwe===id ? null : id; render(); }
+  else if(a==="goday"){ if(t.dataset.w==="res"){ S.resDate=t.dataset.d; S.resX=false; } else S.adminDate=t.dataset.d; render(); }
+  else if(a==="waitall"){ S.waitAll=!S.waitAll; render(); }
   else if(a==="resall"){ const d=S.resDate; lines(d).forEach(l=>{ const r=resDraft(d,l); if(r.status==="pending") r.status="delivered"; }); render(); }
   else if(a==="resfill"){ const d=S.resDate; let n=parseInt(String(S.resBill).replace(/\D/g,""),10);
     if(!n){ toast("Type the first bill number"); return; }
@@ -3488,7 +3520,7 @@ const onInput = e=>{
     if(t.length>1) t[1].value = money((+S.no.q||0)*(+S.no.price||0));
   }
   else if(el.dataset.f){ S.filt[el.dataset.f]=el.value; render(); }
-  else if(el.id==="admdate"){ S.adminDate=el.value; render(); }
+  else if(el.id==="admdate"){ if(el.value){ S.adminDate=el.value; render(); } }
 };
 const onChange = e=>{
   const el=e.target;
