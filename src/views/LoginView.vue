@@ -1,7 +1,7 @@
 <script setup>
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, setAuth } from '../api'
+import { api, deviceId, setAuth } from '../api'
 
 const router = useRouter()
 const route = useRoute()
@@ -14,11 +14,12 @@ async function submit() {
   error.value = ''
   busy.value = true
   try {
-    const res = await api('/session', { method: 'POST', body: { username: username.value, password: password.value } })
+    const res = await api('/session', { method: 'POST', body: { username: username.value, password: password.value, device: deviceId() } })
     setAuth(res.token, res.user)
     router.replace(route.query.next || '/')
   } catch (e) {
     error.value = e.message
+    password.value = ''
   } finally {
     busy.value = false
   }

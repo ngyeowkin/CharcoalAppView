@@ -5,17 +5,25 @@ import { api, auth } from '../api'
 
 const users = ref([])
 const error = ref('')
+const locks = ref([])
 const editingId = ref(null)
 const form = reactive({})
 
 async function load() {
-  try { users.value = await api('/users') } catch (e) { error.value = e.message }
+  try {
+    users.value = await api('/users')
+    if (auth.boss) locks.value = await api('/login_locks')
+  } catch (e) { error.value = e.message }
 }
 load()
 
 function edit(u) {
   editingId.value = u ? u.id : 'new'
   Object.assign(form, { username: '', name: '', role: 'driver', active: true, ...(u || {}), password: '' })
+}
+async function unlock(l) {
+  error.value = ''
+  try { await api(`/login_locks/${l.id}`, { method: 'DELETE' }); load() } catch (e) { error.value = e.message }
 }
 async function save() {
   error.value = ''
@@ -42,6 +50,15 @@ async function save() {
     <div v-if="!auth.boss" class="note">Only the boss can add logins or change passwords.</div>
     <div v-if="error" class="err">{{ error }}</div>
 
+    <div v-if="locks.length" class="card pad" style="display:grid;gap:10px">
+      <b>Locked after too many wrong passwords</b>
+      <div v-for="l in locks" :key="l.id" class="row" style="justify-content:space-between">
+        <span>{{ l.device || 'All new devices' }} &middot; {{ l.username || 'unknown username' }}
+          <span class="muted small">opens by itself in {{ l.minutes_left }} min</span></span>
+        <button class="btn tny-btn" @click="unlock(l)">Unlock</button>
+      </div>
+    </div>
+
     <form v-if="editingId" class="card pad" style="display:grid;gap:12px" @submit.prevent="save">
       <div class="grid2">
         <label><span class="lbl">Username</span><input v-model="form.username" type="text" autocapitalize="none" required /></label>
@@ -50,7 +67,7 @@ async function save() {
           <select v-model="form.role"><option value="driver">Driver</option><option value="admin">Admin</option><option value="boss">Boss</option></select>
         </label>
         <label><span class="lbl">{{ editingId === 'new' ? 'Password' : 'New password — blank keeps the old one' }}</span>
-          <input v-model="form.password" type="text" autocomplete="new-password" :required="editingId === 'new'" minlength="6" />
+          <input v-model="form.password" type="text" autocomplete="new-password" :required="editingId === 'new'" minlength="8" />
         </label>
         <label class="row small" style="display:flex"><input v-model="form.active" type="checkbox" style="width:auto" /> Can sign in</label>
       </div>

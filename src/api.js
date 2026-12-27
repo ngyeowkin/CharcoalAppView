@@ -25,6 +25,18 @@ export function setAuth(token, user) {
   }
 }
 
+// A random id for this phone or computer, so the server can lock it after wrong passwords.
+export function deviceId() {
+  try {
+    let id = localStorage.getItem('device')
+    if (!id) {
+      id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+      localStorage.setItem('device', id)
+    }
+    return id
+  } catch { return undefined }
+}
+
 let onUnauthorized = () => {}
 export function handleUnauthorized(fn) { onUnauthorized = fn }
 
