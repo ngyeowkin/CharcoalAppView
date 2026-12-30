@@ -351,3 +351,7 @@ tr.settled td{background:var(--ok-soft)}
 .daynav{gap:5px;flex-wrap:wrap}
 .waitday{display:grid;gap:1px;text-align:left;padding:6px 10px}
 .waitday[aria-pressed="true"]{outline:2px solid var(--ember);outline-offset:-1px}
+
+/* a restaurant name you can click (Bills & photos) */
+.linkbtn{background:none;border:0;padding:0;font:inherit;color:var(--ink);text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px;cursor:pointer;text-align:left}
+.linkbtn:hover{color:var(--ember);text-decoration-color:var(--ember)}

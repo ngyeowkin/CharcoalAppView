@@ -3003,24 +3003,42 @@ function paneBillPhotos(){
 }
 
 function paneBills(){
-  const rows = dayKeys().slice().reverse().flatMap(d=>lines(d).filter(l=>l.status==="delivered").map(l=>({date:d,...l})));
+  const all = dayKeys().slice().reverse().flatMap(d=>lines(d).filter(l=>l.status==="delivered").map(l=>({date:d,...l})));
+  // one restaurant: all its deliveries, newest first, to key its bill numbers in one go
+  const rest = S.billRest ? RESTS[S.billRest] : null;
+  const rows = rest ? all.filter(l=>acctOf(l.cust)===S.billRest) : all;
   const missing = rows.filter(l=>!l.bill);
+  if(rest) return `<div class="ph"><h2>${esc(rest.name)}</h2>
+      <div class="row"><span class="chip ${missing.length?"c-warn":"c-ok"}">${missing.length} bill no. missing</span>
+      <button class="btn" data-act="billback">&larr; All restaurants</button></div></div>
+    <div class="note">Every delivery to ${esc(rest.name)}, newest first. Type each bill number and press Enter to save it. Use <b>No bill</b> where there isn&rsquo;t one.</div>
+    <div class="card scroll"><table>
+      <thead><tr><th>Photo</th><th>Date</th><th class="ta-r">Qty</th><th>Type</th><th class="ta-r">Unit</th><th class="ta-r">Total</th><th>Payment</th><th>Bill no.</th></tr></thead>
+      <tbody>${rows.slice(0,300).map(l=>billRow(l, false)).join("") || '<tr><td colspan="8" class="empty">No deliveries on record.</td></tr>'}</tbody>
+    </table></div>`;
   return `<div class="ph"><h2>Bills &amp; photos</h2><span class="chip ${missing.length?"c-warn":"c-ok"}">${missing.length} bill no. missing</span></div>
   ${paneBillPhotos()}
   <div class="note">Where the driver photographed the bill, the photo sits beside the box &mdash; click it to enlarge and key the number from the screen instead of the paper. Key the running number off the handwritten bill. Type it and press Enter &mdash; it saves against that exact delivery, so the paper and the record can never drift apart.
   For a restaurant you don&rsquo;t write a physical bill for, type a dash or tap <b>No bill</b> &mdash; the delivery is then settled and stops showing up as missing.</div>
   <div class="card scroll"><table>
     <thead><tr><th>Photo</th><th>Date</th><th>Restaurant</th><th class="ta-r">Qty</th><th>Type</th><th class="ta-r">Unit</th><th class="ta-r">Total</th><th>Payment</th><th>Bill no.</th></tr></thead>
-    <tbody>${(missing.length?missing:rows).slice(0,80).map(l=>`<tr>
-      <td>${S.thumbs[phKey(l.date,l.id)]?`<img class="bthumb" src="${S.thumbs[phKey(l.date,l.id)]}" data-act="lb" data-k="${phKey(l.date,l.id)}" data-cap="${esc(nameOf(l.cust)+" · "+fmtD(l.date))}" alt="">`:'<span class="tny muted">—</span>'}</td>
-      <td class="num">${esc(fmtD(l.date))}</td><td>${esc(nameOf(l.cust))}</td><td class="ta-r num">${l.qtyDel??l.qty}</td><td>${esc(l.type)}</td>
+    <tbody>${(missing.length?missing:rows).slice(0,80).map(l=>billRow(l, true)).join("")}</tbody>
+  </table></div>`;
+}
+
+// One row on Bills & photos. withName: show the restaurant, clickable to see only its deliveries.
+function billRow(l, withName){
+  const k = phKey(l.date,l.id), nm = nameOf(l.cust);
+  return `<tr>
+      <td>${S.thumbs[k]?`<img class="bthumb" src="${S.thumbs[k]}" data-act="lb" data-k="${k}" data-cap="${esc(nm+" · "+fmtD(l.date))}" alt="">`:'<span class="tny muted">—</span>'}</td>
+      <td class="num">${esc(fmtD(l.date))}</td>${withName?`<td><button class="linkbtn" data-act="billrest" data-k="${esc(acctOf(l.cust))}" title="Show only ${esc(nm)}">${esc(nm)}</button></td>`:""}
+      <td class="ta-r num">${l.qtyDel??l.qty}</td><td>${esc(l.type)}</td>
       <td class="ta-r num muted">${money(l.price)}</td><td class="ta-r num">${money(amt(l))}</td><td><span class="chip ${PAYCLS[l.payStatus]||"c-mute"}">${PAYNAME[l.payStatus]||"—"}</span></td>
       <td><div class="row" style="gap:6px">
         <input class="billin num" data-act="bill" data-d="${l.date}" data-id="${l.id}" value="${esc(l.bill||"")}" placeholder="${nextBill()}">
         ${l.bill?"":`<button class="btn tny" style="padding:4px 8px" data-act="nobill" data-d="${l.date}" data-id="${l.id}">No bill</button>`}
       </div></td>
-    </tr>`).join("")}</tbody>
-  </table></div>`;
+    </tr>`;
 }
 
 function paneActivity(){
@@ -3243,7 +3261,9 @@ const onClick = async e=>{
       `Processed day — ${ls.length} stops, ${money(cash)} collected`);
     toast("Sent to office. Kin has it.");
   }
-  else if(a==="tab"){ S.tab=t.dataset.k; S.cust=null; S.addQ=""; render(); }
+  else if(a==="tab"){ S.tab=t.dataset.k; S.cust=null; S.addQ=""; S.billRest=null; render(); }
+  else if(a==="billrest"){ S.billRest=t.dataset.k; render(); window.scrollTo(0,0); }
+  else if(a==="billback"){ S.billRest=null; render(); }
   else if(a==="resowe"){ S.resOwe = S.resOwe===id ? null : id; render(); }
   else if(a==="goday"){ if(t.dataset.w==="res"){ S.resDate=t.dataset.d; S.resX=false; } else S.adminDate=t.dataset.d; render(); }
   else if(a==="waitall"){ S.waitAll=!S.waitAll; render(); }
